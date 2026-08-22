@@ -8,9 +8,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import FileObject, FileStatus, UploadSession, UploadStatus, User
+from app.models import FileObject, FileStatus, SyncEventType, SyncResourceKind, UploadSession, UploadStatus, User
 from app.schemas.upload import PartUrl, UploadCompleteRequest, UploadInitRequest, UploadInitResponse
-from app.services import quota_service, storage
+from app.services import quota_service, storage, sync_service
 
 settings = get_settings()
 
@@ -18,29 +18,43 @@ settings = get_settings()
 async def init_upload(
     db: AsyncSession, user: User, payload: UploadInitRequest
 ) -> UploadInitResponse:
-    await quota_service.ensure_quota_available(db, user, payload.size_bytes)
+    is_update = payload.file_id is not None
 
-    file = FileObject(
-        owner_id=user.id,
-        folder_id=payload.folder_id,
-        name=payload.name,
-        size_bytes=payload.size_bytes,
-        mime_type=payload.mime_type,
-        storage_key="",
-        status=FileStatus.PENDING,
-    )
-    db.add(file)
-    try:
-        await db.flush()
-    except IntegrityError:
-        await db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="já existe um arquivo com esse nome neste local",
+    if is_update:
+        result = await db.execute(
+            select(FileObject).where(FileObject.id == payload.file_id, FileObject.owner_id == user.id)
         )
-
-    storage_key = storage.build_storage_key(user.id, file.id)
-    file.storage_key = storage_key
+        file = result.scalar_one_or_none()
+        if file is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="arquivo não encontrado"
+            )
+        delta = payload.size_bytes - file.size_bytes
+        if delta > 0:
+            await quota_service.ensure_quota_available(db, user, delta)
+        storage_key = file.storage_key
+    else:
+        await quota_service.ensure_quota_available(db, user, payload.size_bytes)
+        file = FileObject(
+            owner_id=user.id,
+            folder_id=payload.folder_id,
+            name=payload.name,
+            size_bytes=payload.size_bytes,
+            mime_type=payload.mime_type,
+            storage_key="",
+            status=FileStatus.PENDING,
+        )
+        db.add(file)
+        try:
+            await db.flush()
+        except IntegrityError:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="já existe um arquivo com esse nome neste local",
+            )
+        storage_key = storage.build_storage_key(user.id, file.id)
+        file.storage_key = storage_key
 
     is_multipart = payload.size_bytes > settings.multipart_threshold_bytes
     chunk_size = settings.chunk_size_bytes
@@ -77,6 +91,7 @@ async def init_upload(
         total_size_bytes=payload.size_bytes,
         chunk_size_bytes=chunk_size,
         total_parts=total_parts,
+        is_update=is_update,
         status=UploadStatus.IN_PROGRESS,
         expires_at=expires_at,
     )
@@ -165,12 +180,24 @@ async def complete_upload(
         head = storage.head_object(session.storage_key)
         actual_size = head["ContentLength"]
 
+    previous_size = file.size_bytes
     file.status = FileStatus.COMPLETED
     file.size_bytes = actual_size
     file.checksum_sha256 = payload.checksum_sha256
     session.status = UploadStatus.COMPLETED
 
-    await quota_service.adjust_storage_used(db, user.id, actual_size)
+    if session.is_update:
+        file.version += 1
+        delta = actual_size - previous_size
+        event_type = SyncEventType.UPDATED
+    else:
+        delta = actual_size
+        event_type = SyncEventType.CREATED
+
+    await quota_service.adjust_storage_used(db, user.id, delta)
+    await sync_service.record_event(
+        db, user.id, SyncResourceKind.FILE, file.id, event_type, file.name, file.folder_id
+    )
     await db.commit()
     await db.refresh(file)
     return file
@@ -181,10 +208,11 @@ async def abort_upload(db: AsyncSession, user: User, session_id: uuid.UUID) -> N
     if session.status == UploadStatus.IN_PROGRESS and session.minio_upload_id is not None:
         storage.abort_multipart_upload(session.storage_key, session.minio_upload_id)
 
-    file_result = await db.execute(select(FileObject).where(FileObject.id == session.file_id))
-    file = file_result.scalar_one_or_none()
-    if file is not None:
-        await db.delete(file)
+    if not session.is_update:
+        file_result = await db.execute(select(FileObject).where(FileObject.id == session.file_id))
+        file = file_result.scalar_one_or_none()
+        if file is not None:
+            await db.delete(file)
 
     session.status = UploadStatus.ABORTED
     await db.commit()

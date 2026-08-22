@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Enum, ForeignKey, Integer, String
+from sqlalchemy import BigInteger, Boolean, DateTime, Enum, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -32,6 +32,7 @@ class UploadSession(Base, UUIDPKMixin, TimestampMixin):
     total_size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     chunk_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     total_parts: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_update: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[UploadStatus] = mapped_column(
         Enum(UploadStatus, name="upload_status"), default=UploadStatus.PENDING
     )

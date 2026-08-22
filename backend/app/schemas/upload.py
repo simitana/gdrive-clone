@@ -8,6 +8,7 @@ class UploadInitRequest(BaseModel):
     size_bytes: int
     mime_type: str = "application/octet-stream"
     folder_id: uuid.UUID | None = None
+    file_id: uuid.UUID | None = None
 
 
 class PartUrl(BaseModel):
