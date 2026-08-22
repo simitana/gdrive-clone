@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -118,7 +118,7 @@ async def move_folder(
     await db.execute(
         update(Folder)
         .where(Folder.owner_id == owner_id, Folder.path.startswith(old_prefix))
-        .values(path=new_prefix + Folder.path.op("substr")(len(old_prefix) + 1))
+        .values(path=new_prefix + func.substr(Folder.path, len(old_prefix) + 1))
     )
     await sync_service.record_event(
         db, owner_id, SyncResourceKind.FOLDER, folder.id, SyncEventType.MOVED, folder.name, new_parent_id
