@@ -4,8 +4,8 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import FileObject
-from app.services import quota_service, storage
+from app.models import FileObject, SyncEventType, SyncResourceKind
+from app.services import quota_service, storage, sync_service
 from app.config import get_settings
 
 settings = get_settings()
@@ -26,6 +26,9 @@ async def rename_file(
 ) -> FileObject:
     file = await get_owned_file(db, owner_id, file_id)
     file.name = new_name
+    await sync_service.record_event(
+        db, owner_id, SyncResourceKind.FILE, file.id, SyncEventType.RENAMED, new_name, file.folder_id
+    )
     await db.commit()
     await db.refresh(file)
     return file
@@ -36,6 +39,9 @@ async def move_file(
 ) -> FileObject:
     file = await get_owned_file(db, owner_id, file_id)
     file.folder_id = folder_id
+    await sync_service.record_event(
+        db, owner_id, SyncResourceKind.FILE, file.id, SyncEventType.MOVED, file.name, folder_id
+    )
     await db.commit()
     await db.refresh(file)
     return file
@@ -51,6 +57,9 @@ async def delete_file_permanently(db: AsyncSession, owner_id: uuid.UUID, file_id
     file = await get_owned_file(db, owner_id, file_id)
     storage.delete_object(file.storage_key)
     await quota_service.adjust_storage_used(db, owner_id, -file.size_bytes)
+    await sync_service.record_event(
+        db, owner_id, SyncResourceKind.FILE, file.id, SyncEventType.DELETED, file.name, file.folder_id
+    )
     await db.delete(file)
     await db.commit()
 

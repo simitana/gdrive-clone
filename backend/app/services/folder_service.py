@@ -5,8 +5,8 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import FileObject, Folder
-from app.services import quota_service, storage
+from app.models import FileObject, Folder, SyncEventType, SyncResourceKind
+from app.services import quota_service, storage, sync_service
 
 
 async def get_owned_folder(db: AsyncSession, owner_id: uuid.UUID, folder_id: uuid.UUID) -> Folder:
@@ -32,6 +32,10 @@ async def create_folder(
     folder = Folder(owner_id=owner_id, name=name, parent_id=parent_id, path=path)
     db.add(folder)
     try:
+        await db.flush()
+        await sync_service.record_event(
+            db, owner_id, SyncResourceKind.FOLDER, folder.id, SyncEventType.CREATED, name, parent_id
+        )
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -73,6 +77,15 @@ async def rename_folder(
     folder = await get_owned_folder(db, owner_id, folder_id)
     folder.name = new_name
     try:
+        await sync_service.record_event(
+            db,
+            owner_id,
+            SyncResourceKind.FOLDER,
+            folder.id,
+            SyncEventType.RENAMED,
+            new_name,
+            folder.parent_id,
+        )
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -106,6 +119,9 @@ async def move_folder(
         update(Folder)
         .where(Folder.owner_id == owner_id, Folder.path.startswith(old_prefix))
         .values(path=new_prefix + Folder.path.op("substr")(len(old_prefix) + 1))
+    )
+    await sync_service.record_event(
+        db, owner_id, SyncResourceKind.FOLDER, folder.id, SyncEventType.MOVED, folder.name, new_parent_id
     )
     await db.commit()
     await db.refresh(folder)
@@ -167,5 +183,14 @@ async def delete_folder_permanently(
     if freed_bytes:
         await quota_service.adjust_storage_used(db, owner_id, -freed_bytes)
 
+    await sync_service.record_event(
+        db,
+        owner_id,
+        SyncResourceKind.FOLDER,
+        folder.id,
+        SyncEventType.DELETED,
+        folder.name,
+        folder.parent_id,
+    )
     await db.delete(folder)
     await db.commit()
