@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import FileObject, Folder
+from app.services import quota_service, storage
 
 
 async def get_owned_folder(db: AsyncSession, owner_id: uuid.UUID, folder_id: uuid.UUID) -> Folder:
@@ -125,4 +126,46 @@ async def trash_folder(db: AsyncSession, owner_id: uuid.UUID, folder_id: uuid.UU
         .values(trashed=True)
     )
     folder.trashed = True
+    await db.commit()
+
+
+async def _get_owned_folder_any_state(
+    db: AsyncSession, owner_id: uuid.UUID, folder_id: uuid.UUID
+) -> Folder:
+    result = await db.execute(
+        select(Folder).where(Folder.id == folder_id, Folder.owner_id == owner_id)
+    )
+    folder = result.scalar_one_or_none()
+    if folder is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="pasta não encontrada")
+    return folder
+
+
+async def delete_folder_permanently(
+    db: AsyncSession, owner_id: uuid.UUID, folder_id: uuid.UUID
+) -> None:
+    folder = await _get_owned_folder_any_state(db, owner_id, folder_id)
+    prefix = f"{folder.path}{folder.id}/"
+
+    descendant_ids_result = await db.execute(
+        select(Folder.id).where(Folder.owner_id == owner_id, Folder.path.startswith(prefix))
+    )
+    folder_ids = [folder.id, *[row[0] for row in descendant_ids_result.all()]]
+
+    files_result = await db.execute(
+        select(FileObject).where(
+            FileObject.owner_id == owner_id, FileObject.folder_id.in_(folder_ids)
+        )
+    )
+    files = list(files_result.scalars().all())
+
+    freed_bytes = 0
+    for file in files:
+        storage.delete_object(file.storage_key)
+        freed_bytes += file.size_bytes
+
+    if freed_bytes:
+        await quota_service.adjust_storage_used(db, owner_id, -freed_bytes)
+
+    await db.delete(folder)
     await db.commit()

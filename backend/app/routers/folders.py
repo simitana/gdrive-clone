@@ -74,3 +74,12 @@ async def trash_folder(
     db: AsyncSession = Depends(get_db),
 ):
     await folder_service.trash_folder(db, user.id, folder_id)
+
+
+@router.delete("/{folder_id}/permanent", status_code=204)
+async def delete_folder_permanently(
+    folder_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await folder_service.delete_folder_permanently(db, user.id, folder_id)
