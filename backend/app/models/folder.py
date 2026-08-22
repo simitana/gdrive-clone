@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Boolean, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import Boolean, ForeignKey, Index, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -13,6 +13,13 @@ class Folder(Base, UUIDPKMixin, TimestampMixin):
     __table_args__ = (
         UniqueConstraint("owner_id", "parent_id", "name", name="uq_folder_owner_parent_name"),
         Index("ix_folder_owner_parent", "owner_id", "parent_id"),
+        Index(
+            "uq_folder_owner_root_name",
+            "owner_id",
+            "name",
+            unique=True,
+            postgresql_where=text("parent_id IS NULL"),
+        ),
     )
 
     owner_id: Mapped[uuid.UUID] = mapped_column(

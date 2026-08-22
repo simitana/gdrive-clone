@@ -1,7 +1,7 @@
 import enum
 import uuid
 
-from sqlalchemy import BigInteger, Boolean, Enum, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, Enum, ForeignKey, Index, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -21,6 +21,13 @@ class FileObject(Base, UUIDPKMixin, TimestampMixin):
     __table_args__ = (
         UniqueConstraint("owner_id", "folder_id", "name", name="uq_file_owner_folder_name"),
         Index("ix_file_owner_folder", "owner_id", "folder_id"),
+        Index(
+            "uq_file_owner_root_name",
+            "owner_id",
+            "name",
+            unique=True,
+            postgresql_where=text("folder_id IS NULL"),
+        ),
     )
 
     owner_id: Mapped[uuid.UUID] = mapped_column(
