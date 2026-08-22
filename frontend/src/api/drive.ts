@@ -27,6 +27,10 @@ export function trashFolder(folderId: string): Promise<void> {
   return apiFetch<void>(`/folders/${folderId}`, { method: 'DELETE' })
 }
 
+export function deleteFolderPermanently(folderId: string): Promise<void> {
+  return apiFetch<void>(`/folders/${folderId}/permanent`, { method: 'DELETE' })
+}
+
 export function renameFile(fileId: string, name: string): Promise<FileItem> {
   return apiFetch<FileItem>(`/files/${fileId}`, {
     method: 'PATCH',
@@ -36,6 +40,10 @@ export function renameFile(fileId: string, name: string): Promise<FileItem> {
 
 export function trashFile(fileId: string): Promise<void> {
   return apiFetch<void>(`/files/${fileId}`, { method: 'DELETE' })
+}
+
+export function deleteFilePermanently(fileId: string): Promise<void> {
+  return apiFetch<void>(`/files/${fileId}/permanent`, { method: 'DELETE' })
 }
 
 export function getDownloadUrl(fileId: string): Promise<{ url: string; expires_in: number }> {

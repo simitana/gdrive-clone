@@ -50,14 +50,15 @@ export function DrivePage() {
   }
 
   async function handleDeleteFolder(folder: FolderItem) {
-    if (!confirm(`Mover "${folder.name}" para a lixeira?`)) return
-    await drive.trashFolder(folder.id)
+    if (!confirm(`Excluir "${folder.name}" e todo o seu conteúdo definitivamente?`)) return
+    await drive.deleteFolderPermanently(folder.id)
     await loadContents(currentFolderId)
+    await refreshUser()
   }
 
   async function handleDeleteFile(file: FileItem) {
-    if (!confirm(`Mover "${file.name}" para a lixeira?`)) return
-    await drive.trashFile(file.id)
+    if (!confirm(`Excluir "${file.name}" definitivamente?`)) return
+    await drive.deleteFilePermanently(file.id)
     await loadContents(currentFolderId)
     await refreshUser()
   }
