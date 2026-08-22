@@ -1,0 +1,14 @@
+api:
+  base_url: http://localhost:8000
+  email: voce@example.com
+  password: sua-senha
+
+poll_interval_seconds: 5
+
+state_db_path: ~/.local/share/drive-sync-agent/state.db
+
+folders:
+  - local: ~/DriveSync
+    remote: /
+  - local: ~/Projetos/relatorios
+    remote: projetos/relatorios
